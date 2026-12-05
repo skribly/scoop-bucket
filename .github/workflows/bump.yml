@@ -1,0 +1,75 @@
+name: Bump
+
+on:
+  schedule:
+    - cron: '29 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag of skribly/agent (empty for the latest full release)
+        required: false
+        type: string
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: bump-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Bump the manifest to the release
+        env:
+          TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          result=$(node scripts/bump.mjs $TAG)
+          echo "$result"
+          if [ "$result" != unchanged ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add bucket/skribly-agent.json
+            git commit -m "skribly-agent $result"
+            git push origin HEAD:main
+          fi
+
+  test:
+    needs: bump
+    if: always() && needs.bump.result != 'failure'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+      - name: Install Scoop, add this bucket and install skribly-agent
+        run: |
+          iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop bucket add skribly "$env:GITHUB_WORKSPACE"
+          scoop install skribly/skribly-agent
+          $exe = "$env:USERPROFILE\scoop\apps\skribly-agent\current\Skribly-Agent.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $streams = Get-Item -Path $exe -Stream * | Select-Object -ExpandProperty Stream
+          "streams: $($streams -join ', ')"
+          if ($streams -contains 'Zone.Identifier') { throw 'the download carries a Mark of the Web' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Skribly Agent.lnk")) { throw 'no Start menu shortcut' }
+          scoop uninstall skribly-agent

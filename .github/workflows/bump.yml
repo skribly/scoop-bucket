@@ -64,7 +64,7 @@ jobs:
         run: |
           iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
           $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
-          scoop bucket add skribly "$env:GITHUB_WORKSPACE"
+          scoop bucket add skribly ("file:///" + ($env:GITHUB_WORKSPACE -replace '\\', '/'))
           scoop install skribly/skribly-agent
           $exe = "$env:USERPROFILE\scoop\apps\skribly-agent\current\Skribly-Agent.exe"
           if (-not (Test-Path $exe)) { throw "missing $exe" }

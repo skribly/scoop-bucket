@@ -1,0 +1,140 @@
+name: Package
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      trial:
+        required: true
+        type: boolean
+      publish:
+        required: true
+        type: boolean
+
+permissions: {}
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the scripts
+        run: node --test
+      - name: Is there a newer release
+        id: bump
+        env:
+          PACKAGE: ${{ inputs.package }}
+          TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          result=$(node scripts/bump.mjs "$PACKAGE" "$TAG")
+          echo "$PACKAGE: $result"
+          if [ "$result" != unchanged ]; then echo "version=$result" >> "$GITHUB_OUTPUT"; fi
+
+  trial:
+    needs: look
+    if: inputs.trial || needs.look.outputs.version != ''
+    continue-on-error: true
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tested: ${{ steps.passed.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Write the new version here only
+        if: needs.look.outputs.version != ''
+        env:
+          PACKAGE: ${{ inputs.package }}
+          VERSION: ${{ needs.look.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node scripts/bump.mjs "$PACKAGE" "v$VERSION"
+      - name: Install, check and uninstall
+        env:
+          PACKAGE: ${{ inputs.package }}
+        shell: pwsh
+        run: scripts/trial.ps1 $env:PACKAGE
+      - name: Remember what passed
+        id: passed
+        env:
+          PACKAGE: ${{ inputs.package }}
+        shell: bash
+        run: echo "tested=$(node scripts/bump.mjs "$PACKAGE" --hash)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [look, trial]
+    if: ${{ !cancelled() && inputs.publish && needs.look.outputs.version != '' && needs.trial.outputs.tested != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish exactly what passed the trial
+        env:
+          PACKAGE: ${{ inputs.package }}
+          VERSION: ${{ needs.look.outputs.version }}
+          TESTED: ${{ needs.trial.outputs.tested }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/bump.mjs "$PACKAGE" "v$VERSION"
+          if [ "$(node scripts/bump.mjs "$PACKAGE" --hash)" != "$TESTED" ]; then
+            echo "::error::the file is not the one that passed the trial"
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --all -m "$PACKAGE $VERSION"
+          git push origin HEAD:main
+
+  verdict:
+    needs: [look, trial]
+    if: ${{ !cancelled() && (inputs.trial || needs.look.outputs.version != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Did the trial pass, fail or never start
+        env:
+          PACKAGE: ${{ inputs.package }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verdict.mjs "$PACKAGE"

@@ -1,0 +1,27 @@
+{
+    "version": "0.7.0",
+    "description": "Portable skills for AI coding agents, with one installer",
+    "homepage": "https://skills.skribly.pl/",
+    "license": "MIT",
+    "notes": [
+        "Put the skills where your coding agents look for them: agent-skills install --target all",
+        "After 'scoop update agent-skills', refresh them: agent-skills sync"
+    ],
+    "suggest": {
+        "Node.js": [
+            "nodejs",
+            "nodejs-lts"
+        ]
+    },
+    "url": "https://github.com/skribly/agent-skills/archive/refs/tags/v0.7.0.zip",
+    "hash": "4ab84ac492a69fce5f2daf4b1a656ef07aa01d70e38de0b1cd5870fe9910b644",
+    "extract_dir": "agent-skills-0.7.0",
+    "bin": "bin\\agent-skills.cmd",
+    "checkver": {
+        "github": "https://github.com/skribly/agent-skills"
+    },
+    "autoupdate": {
+        "url": "https://github.com/skribly/agent-skills/archive/refs/tags/v$version.zip",
+        "extract_dir": "agent-skills-$version"
+    }
+}
